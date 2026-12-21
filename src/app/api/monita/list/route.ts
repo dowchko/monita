@@ -4,7 +4,6 @@ import prisma from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
   try {
-
     const [sentGifts, receivedGifts] = await Promise.all([
       prisma.gift.findMany({
         orderBy: { createdAt: "desc" },
@@ -24,7 +23,6 @@ export async function GET(req: NextRequest) {
       }),
     ]);
 
-   
     const ids = [
       ...new Set(
         [...sentGifts, ...receivedGifts].flatMap((gift) => [
@@ -33,7 +31,6 @@ export async function GET(req: NextRequest) {
         ]),
       ),
     ];
-
 
     const users = await prisma.users.findMany({
       where: {
@@ -80,11 +77,51 @@ export async function GET(req: NextRequest) {
       day: gift.days,
     }));
 
+    const monitaList = await prisma.monita.findMany({
+      orderBy: {
+        createdAt: "desc",
+      },
+      include: {
+        sender: {
+          select: {
+            id: true,
+            firsname: true,
+            lastname: true,
+            deparmentName: true,
+          },
+        },
+        received: {
+          select: {
+            id: true,
+            firsname: true,
+            lastname: true,
+            deparmentName: true,
+          },
+        },
+      },
+    });
+
+    const monitaUsers = monitaList.map((item) => ({
+      id: item.id,
+      userId: item.sender.id,
+      firstname: item.sender.firsname,
+      lastname: item.sender.lastname,
+      department: item.sender.deparmentName,
+
+      receivedId: item.received.id,
+      receivedFirstname: item.received.firsname,
+      receivedLastname: item.received.lastname,
+      receivedDepartment: item.received.deparmentName,
+
+      selectedAt: item.createdAt,
+    }));
+
     return NextResponse.json(
       {
         success: true,
         data: {
           sent,
+          monitaUsers,
           received,
         },
       },

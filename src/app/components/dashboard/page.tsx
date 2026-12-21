@@ -11,22 +11,16 @@ import {
   Paper,
   Chip,
   Divider,
+  Avatar,
 } from "@mui/material";
 
+import GiftList from "../GiftList";
 import StatCard from "../StatCard";
 import MonitaStart from "./monitaStart";
+
+import type { Gift } from "@/app/data/gifts";
 import { useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
-
-type Gift = {
-  id: string;
-  from: string;
-  to: string;
-  item: string;
-  time: string;
-  status: string;
-  day?: number;
-};
 
 type DashboardStats = {
   sentToday: number;
@@ -34,91 +28,26 @@ type DashboardStats = {
   pending: number;
 };
 
+type MonitaUser = {
+  id: number;
+  userId: number;
+  firstname: string;
+  lastname: string;
+  department: string | null;
+
+  receivedId: number;
+  receivedFirstname: string;
+  receivedLastname: string;
+  receivedDepartment: string | null;
+
+  selectedAt: string;
+};
 const matches = (g: Gift, q: string) =>
   [g.id, g.from, g.to, g.item].some((v) =>
     String(v ?? "")
       .toLowerCase()
       .includes(q),
   );
-
-// Бодит API мэдээлэл харуулах component
-function GiftList({
-  title,
-  direction,
-  rows,
-}: {
-  title: string;
-  direction: "sent" | "received";
-  rows: Gift[];
-}) {
-  return (
-    <Paper
-      variant="outlined"
-      sx={{
-        p: 2.5,
-        borderRadius: 3,
-        height: "100%",
-      }}
-    >
-      <Typography sx={{ fontSize: 18, fontWeight: 700, mb: 2 }}>
-        {title}
-      </Typography>
-
-      {rows.length === 0 && (
-        <Typography color="text.secondary" sx={{ py: 3 }}>
-          Бэлгийн мэдээлэл байхгүй байна.
-        </Typography>
-      )}
-
-      {rows.map((g) => {
-        const status = String(g.status ?? "")
-          .replace(/[_-]/g, " ")
-          .toLowerCase();
-
-        const success = ["delivered", "opened", "received"].includes(status);
-
-        return (
-          <Box key={g.id}>
-            <Divider />
-
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "space-between",
-                gap: 2,
-                py: 1.8,
-              }}
-            >
-              <Box sx={{ minWidth: 0 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {direction === "sent"
-                    ? `${g.from} → ${g.to}`
-                    : `${g.to} ← ${g.from}`}
-                </Typography>
-
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ overflowWrap: "anywhere" }}
-                >
-                  {g.item} · {g.id} · {g.time}
-                </Typography>
-              </Box>
-
-              <Chip
-                size="small"
-                label={g.status || "Unknown"}
-                color={success ? "success" : "warning"}
-                sx={{ fontWeight: 600 }}
-              />
-            </Box>
-          </Box>
-        );
-      })}
-    </Paper>
-  );
-}
 
 export default function Dashboard() {
   const { data: session, status } = useSession();
@@ -127,6 +56,7 @@ export default function Dashboard() {
   const [sent, setSent] = useState<Gift[]>([]);
   const [received, setReceived] = useState<Gift[]>([]);
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [monitaUsers, setMonitaUsers] = useState<MonitaUser[]>([]);
 
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
@@ -134,6 +64,8 @@ export default function Dashboard() {
 
   const isAdmin =
     (session?.user as { role?: string } | undefined)?.role === "ADMIN";
+
+  const q = query.trim().toLowerCase();
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -166,16 +98,10 @@ export default function Dashboard() {
           throw new Error(result.message || "Мэдээлэл авахад алдаа гарлаа.");
         }
 
-        if (
-          !Array.isArray(result.data?.sent) ||
-          !Array.isArray(result.data?.received)
-        ) {
-          throw new Error("API response бүтэц буруу байна.");
-        }
-
-        setSent(result.data.sent);
-        setReceived(result.data.received);
+        setSent(result.data.sent ?? []);
+        setReceived(result.data.received ?? []);
         setStats(result.data.stats ?? null);
+        setMonitaUsers(result.data.monitaUsers ?? []);
       } catch (error) {
         if (!controller.signal.aborted) {
           setError(error instanceof Error ? error.message : "Серверийн алдаа.");
@@ -192,16 +118,38 @@ export default function Dashboard() {
     return () => controller.abort();
   }, [status, isAdmin]);
 
-  const q = query.trim().toLowerCase();
-
+  // Илгээсэн бэлгийн хайлт
   const filteredSent = useMemo(
     () => sent.filter((g) => matches(g, q)),
     [sent, q],
   );
 
+  // Хүлээн авсан бэлгийн хайлт
   const filteredReceived = useMemo(
     () => received.filter((g) => matches(g, q)),
     [received, q],
+  );
+
+  // Monita сугалсан хэрэглэгчдийн хайлт
+  const filteredMonita = useMemo(
+    () =>
+      monitaUsers.filter((user) =>
+        [
+          user.userId,
+          user.firstname,
+          user.lastname,
+          user.department,
+          user.receivedId,
+          user.receivedFirstname,
+          user.receivedLastname,
+          user.receivedDepartment,
+        ].some((value) =>
+          String(value ?? "")
+            .toLowerCase()
+            .includes(q),
+        ),
+      ),
+    [monitaUsers, q],
   );
 
   if (status === "loading") {
@@ -217,105 +165,239 @@ export default function Dashboard() {
   }
 
   return (
-    <Box
-      component="main"
-      sx={{
-        flex: 1,
-        minWidth: 0,
-        p: { xs: 2, md: 4.5 },
-        display: "flex",
-        flexDirection: "column",
-        gap: 3,
-      }}
-    >
+    <Box sx={{ display: "flex", minHeight: "100vh" }}>
       <Box
+        component="main"
         sx={{
+          flex: 1,
+          minWidth: 0,
+          p: { xs: 2, md: 4.5 },
           display: "flex",
-          flexWrap: "wrap",
-          gap: 2,
-          justifyContent: "space-between",
-          alignItems: "center",
+          flexDirection: "column",
+          gap: 3,
         }}
       >
-        <Box>
-          <Typography variant="h1" component="h1">
-            Overview
-          </Typography>
-
-          <Typography color="text.secondary">
-            Live gift activity across all users
-          </Typography>
-        </Box>
-
-        <TextField
-          size="small"
-          label="Search user or gift ID"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
+        {/* Header */}
+        <Box
           sx={{
-            minWidth: 260,
-            bgcolor: "background.paper",
+            display: "flex",
+            flexWrap: "wrap",
+            gap: 2,
+            justifyContent: "space-between",
+            alignItems: "center",
           }}
-        />
-      </Box>
+        >
+          <Box>
+            <Typography variant="h1" component="h1">
+              Overview
+            </Typography>
 
-      <MonitaStart />
+            <Typography color="text.secondary">
+              Live gift activity across all users
+            </Typography>
+          </Box>
 
-      {error && <Alert severity="error">{error}</Alert>}
-
-      {loading ? (
-        <Box sx={{ display: "flex", justifyContent: "center", p: 5 }}>
-          <CircularProgress />
+          <TextField
+            size="small"
+            label="Search user or gift ID"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            sx={{
+              minWidth: 260,
+              bgcolor: "background.paper",
+            }}
+          />
         </Box>
-      ) : (
-        <>
-          {stats && (
+
+        <MonitaStart />
+
+        {error && <Alert severity="error">{error}</Alert>}
+
+        {loading ? (
+          <Box
+            sx={{
+              display: "flex",
+              justifyContent: "center",
+              p: 5,
+            }}
+          >
+            <CircularProgress />
+          </Box>
+        ) : (
+          <>
+            {/* Statistics */}
             <Grid container spacing={2}>
-              <Grid size={{ xs: 12, sm: 4 }}>
-                <StatCard
-                  label="Gifts sent today"
-                  value={stats.sentToday}
-                  color="#2B44A8"
-                />
-              </Grid>
+              {stats && (
+                <>
+                  <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
+                    <StatCard
+                      label="Gifts sent today"
+                      value={stats.sentToday}
+                      color="#2B44A8"
+                    />
+                  </Grid>
 
-              <Grid size={{ xs: 12, sm: 4 }}>
-                <StatCard
-                  label="Gifts received today"
-                  value={stats.receivedToday}
-                  color="#0B6B50"
-                />
-              </Grid>
+                  <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
+                    <StatCard
+                      label="Gifts received today"
+                      value={stats.receivedToday}
+                      color="#0B6B50"
+                    />
+                  </Grid>
 
-              <Grid size={{ xs: 12, sm: 4 }}>
+                  <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
+                    <StatCard
+                      label="Pending delivery"
+                      value={stats.pending}
+                      color="#8A5300"
+                    />
+                  </Grid>
+                </>
+              )}
+
+              <Grid size={{ xs: 12, sm: 6, lg: 3 }}>
                 <StatCard
-                  label="Pending delivery"
-                  value={stats.pending}
-                  color="#8A5300"
+                  label="Monita selected"
+                  value={monitaUsers.length}
+                  color="#7C3AED"
                 />
               </Grid>
             </Grid>
-          )}
 
-          <Grid container spacing={2}>
-            <Grid size={{ xs: 12, lg: 6 }}>
-              <GiftList
-                title="Gifts sent"
-                direction="sent"
-                rows={filteredSent}
-              />
+            {/* Gifts list */}
+            <Grid container spacing={2}>
+              <Grid size={{ xs: 12, lg: 6 }}>
+                <GiftList
+                  title="Gifts sent"
+                  direction="sent"
+                  rows={filteredSent}
+                />
+              </Grid>
+
+              <Grid size={{ xs: 12, lg: 6 }}>
+                <GiftList
+                  title="Gifts received"
+                  direction="received"
+                  rows={filteredReceived}
+                />
+              </Grid>
             </Grid>
 
-            <Grid size={{ xs: 12, lg: 6 }}>
-              <GiftList
-                title="Gifts received"
-                direction="received"
-                rows={filteredReceived}
-              />
-            </Grid>
-          </Grid>
-        </>
-      )}
+            {/* Monita selected users */}
+            <Paper
+              variant="outlined"
+              sx={{
+                borderRadius: 3,
+                p: { xs: 2, md: 3 },
+              }}
+            >
+              <Box
+                sx={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  mb: 2,
+                  gap: 2,
+                }}
+              >
+                <Box>
+                  <Typography sx={{ fontSize: 18, fontWeight: 700 }}>
+                    Monita сугалсан хэрэглэгчид
+                  </Typography>
+
+                  <Typography variant="body2" color="text.secondary">
+                    Өөрийн Monita-г амжилттай сугалсан хүмүүс
+                  </Typography>
+                </Box>
+
+                <Chip
+                  label={`${monitaUsers.length} хүн`}
+                  color="success"
+                  size="small"
+                />
+              </Box>
+
+              {filteredMonita.length === 0 && (
+                <Typography
+                  color="text.secondary"
+                  sx={{ py: 3, textAlign: "center" }}
+                >
+                  Хэрэглэгчийн мэдээлэл байхгүй байна.
+                </Typography>
+              )}
+
+              {filteredMonita.map((user) => (
+                <Box key={user.id}>
+                  <Divider />
+
+                  <Grid
+                    container
+                    spacing={2}
+                    sx={{ py: 2, alignItems: "center" }}
+                  >
+                    <Grid size={{ xs: 12, sm: 5 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        Сугалсан хүн
+                      </Typography>
+
+                      <Typography sx={{ fontWeight: 700 }}>
+                        {user.lastname} {user.firstname}
+                      </Typography>
+
+                      <Typography variant="body2" color="text.secondary">
+                        {user.department} · ID: {user.userId}
+                      </Typography>
+                    </Grid>
+
+                    <Grid size={{ xs: 12, sm: 1 }}>
+                      <Typography
+                        sx={{
+                          fontSize: 24,
+                          fontWeight: 700,
+                          textAlign: "center",
+                          color: "primary.main",
+                        }}
+                      >
+                        →
+                      </Typography>
+                    </Grid>
+
+                    <Grid size={{ xs: 12, sm: 4 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        Сугалагдсан хүн
+                      </Typography>
+
+                      <Typography
+                        sx={{ fontWeight: 700, color: "success.main" }}
+                      >
+                        {user.receivedLastname} {user.receivedFirstname}
+                      </Typography>
+
+                      <Typography variant="body2" color="text.secondary">
+                        {user.receivedDepartment} · ID: {user.receivedId}
+                      </Typography>
+                    </Grid>
+
+                    <Grid size={{ xs: 12, sm: 2 }}>
+                      <Chip label="Сугалсан" color="success" size="small" />
+
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: "block", mt: 1 }}
+                      >
+                        {new Date(user.selectedAt).toLocaleString("mn-MN", {
+                          timeZone: "Asia/Ulaanbaatar",
+                        })}
+                      </Typography>
+                    </Grid>
+                  </Grid>
+                </Box>
+              ))}
+            </Paper>
+          </>
+        )}
+      </Box>
     </Box>
   );
 }
