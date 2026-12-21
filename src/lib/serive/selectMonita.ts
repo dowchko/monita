@@ -1,32 +1,24 @@
 import prisma from "@/lib/prisma";
 import { randomInt } from "node:crypto";
 
-type MonitaUser = {
-  id: number;
-  gender: string | null;
-};
-
-type Assignment = {
-  senderId: number;
-  receivedId: number;
-};
-
 export default async function SelectMonita(senderID: number) {
   const receivedSelect = {
     id: true,
-    firstname: true,
+    firsname: true,
     lastname: true,
-    department_name: true,
-    jop_name: true,
+    deparmentName: true,
+    jobName: true,
   } as const;
 
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
       const result = await prisma.$transaction(
-        async (tx: any) => {
+        async (tx) => {
           // 1. Өмнө нь сугалсан эсэх
           const existing = await tx.monita.findUnique({
-            where: { senderId: senderID },
+            where: {
+              senderId: senderID,
+            },
             include: {
               received: {
                 select: receivedSelect,
@@ -34,24 +26,31 @@ export default async function SelectMonita(senderID: number) {
             },
           });
 
-          if (existing) return existing;
+          if (existing) {
+            return existing;
+          }
 
-          // 2. Хэрэглэгчид
-          const users: MonitaUser[] = await tx.user.findMany({
+          // 2. Зөвхөн идэвхтэй хэрэглэгчид
+          const users = await tx.users.findMany({
+            where: {
+              isActive: "true",
+              role: "USER",
+            },
             select: {
               id: true,
               gender: true,
+              isSelected: true,
             },
           });
 
           const sender = users.find((u) => u.id === senderID);
 
           if (!sender) {
-            throw new Error("Хэрэглэгч олдсонгүй.");
+            throw new Error("Хэрэглэгч идэвхгүй эсвэл олдсонгүй.");
           }
 
           // 3. Өмнөх сугалаанууд
-          const assignments: Assignment[] = await tx.monita.findMany({
+          const assignments = await tx.monita.findMany({
             select: {
               senderId: true,
               receivedId: true,
@@ -62,13 +61,16 @@ export default async function SelectMonita(senderID: number) {
 
           const usedReceivers = new Set(assignments.map((a) => a.receivedId));
 
-          const available = users.filter((u) => !usedReceivers.has(u.id));
+          // Сугалагдаагүй хэрэглэгчид
+          const available = users.filter(
+            (u) => u.isSelected === "false" && !usedReceivers.has(u.id),
+          );
 
           const remainingSenders = users.filter(
             (u) => u.id !== senderID && !usedSenders.has(u.id),
           );
 
-          // 4. Боломжтой хүмүүсийг шүүх
+          // 4. Сугалах боломжтой хүмүүс
           const candidates = available.filter((u) => {
             // Өөрийгөө сугалахгүй
             if (u.id === senderID) return false;
@@ -89,19 +91,29 @@ export default async function SelectMonita(senderID: number) {
             throw new Error("Сугалах боломжтой хүн олдсонгүй.");
           }
 
-          // 5. Эсрэг хүйсийн хүмүүс
-          const oppositeGender = candidates.filter(
-            (u) => u.gender && sender.gender && u.gender !== sender.gender,
-          );
+          // 5. Хүйсийн нэршлийг жигд болгох
+          const normalizeGender = (value: string | null) =>
+            value?.trim().toLowerCase().replace("famale", "female");
 
-          // Эсрэг хүйс байхгүй бол бүх боломжит хүн
+          const senderGender = normalizeGender(sender.gender);
+
+          // Эсрэг хүйсийн хүмүүсийг давуу эрхтэй сонгох
+          const oppositeGender = candidates.filter((u) => {
+            const gender = normalizeGender(u.gender);
+
+            return (
+              (senderGender === "male" && gender === "female") ||
+              (senderGender === "female" && gender === "male")
+            );
+          });
+
           const pool = oppositeGender.length > 0 ? oppositeGender : candidates;
 
-          // 6. Random сонголт
+          // 6. RANDOM СОНГОЛТ
           const selected = pool[randomInt(pool.length)];
 
-          // 7. Database-д хадгалах
-          return await tx.monita.create({
+          // 7. Monita хүснэгтэд хадгалах
+          const assignment = await tx.monita.create({
             data: {
               senderId: senderID,
               receivedId: selected.id,
@@ -112,6 +124,18 @@ export default async function SelectMonita(senderID: number) {
               },
             },
           });
+
+          // 8. Сонгогдсон хүний isSelected шинэчлэх
+          await tx.users.update({
+            where: {
+              id: selected.id,
+            },
+            data: {
+              isSelected: "true",
+            },
+          });
+
+          return assignment;
         },
         {
           isolationLevel: "Serializable",

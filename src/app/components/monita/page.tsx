@@ -17,11 +17,7 @@ import {
 } from "@mui/material";
 import type { SxProps, Theme } from "@mui/material/styles";
 
-// Set to false after implementing the authenticated API endpoints below.
-const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
-const ALLOW_REDRAW = process.env.NEXT_PUBLIC_ALLOW_REDRAW === "true";
-const STORAGE_KEY = "gift-monitor-monita-demo-v1";
-const API_URL = "/api/monita";
+const API_URL = "/api/monita/select";
 
 type Monita = {
   id: string | number;
@@ -38,36 +34,75 @@ type Stage =
   | "opening"
   | "revealed"
   | "unavailable";
-type ApiResponse = { monita: Monita | null; message?: string };
-
-const DEMO_MONITA: Monita = {
-  id: 1,
-  firstname: "Дашдорж",
-  lastname: "Бат",
-  department_name: "Мэдээллийн технологийн газар",
-  jop_name: "Програм хөгжүүлэгч",
+type ApiResponse = {
+  success: boolean;
+  data?: unknown;
+  message?: string;
 };
 
 const wait = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function requestMonita(method: "GET" | "POST"): Promise<Monita | null> {
-  if (DEMO_MODE) {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return JSON.parse(saved) as Monita;
-    if (method === "GET") return null;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(DEMO_MONITA));
-    return DEMO_MONITA;
+function normalizeMonita(value: unknown): Monita | null {
+  if (value === null) return null;
+
+  if (!value || typeof value !== "object") {
+    throw new Error("Monita API-ийн мэдээллийн бүтэц буруу байна.");
   }
 
-  const response = await fetch(method === "GET" ? API_URL : `${API_URL}/draw`, {
+  const data = value as Record<string, unknown>;
+  // Supports the flattened GET/POST response and the earlier assignment.received response.
+  const person = ("received" in data ? data.received : data) as
+    | Record<string, unknown>
+    | null
+    | undefined;
+
+  if (!person || typeof person !== "object") {
+    throw new Error("Сугалсан хүний мэдээлэл олдсонгүй.");
+  }
+
+  const id = person.id;
+  const firstname = person.firstname ?? person.firsname;
+  const lastname = person.lastname;
+  const department = person.department_name ?? person.deparmentName;
+  const job = person.jop_name ?? person.jobName;
+
+  if (
+    (typeof id !== "number" && typeof id !== "string") ||
+    typeof firstname !== "string" ||
+    typeof lastname !== "string"
+  ) {
+    throw new Error("Сугалсан хүний мэдээллийн бүтэц буруу байна.");
+  }
+
+  return {
+    id,
+    firstname,
+    lastname,
+    department_name: typeof department === "string" ? department : null,
+    jop_name: typeof job === "string" ? job : null,
+  };
+}
+
+async function requestMonita(method: "GET" | "POST"): Promise<Monita | null> {
+  const response = await fetch(API_URL, {
     method,
     cache: "no-store",
     credentials: "same-origin",
   });
-  const data = (await response.json()) as ApiResponse;
-  if (!response.ok) throw new Error(data.message || "Хүсэлт амжилтгүй боллоо.");
-  return data.monita;
+
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) {
+    throw new Error(`API JSON мэдээлэл буцаасангүй (${response.status}).`);
+  }
+
+  const result = (await response.json()) as ApiResponse;
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || "Хүсэлт амжилтгүй боллоо.");
+  }
+
+  return normalizeMonita(result.data);
 }
 
 const gold = "#f7ca75";
@@ -162,23 +197,18 @@ export default function MonitaPage() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Сугалахад алдаа гарлаа.");
-      setStage("idle");
+      // Re-read the saved assignment before allowing another draw.
+      setStage("unavailable");
     } finally {
       drawingRef.current = false;
     }
   }
 
-  function resetDemo() {
-    if (!DEMO_MODE) return;
-    localStorage.removeItem(STORAGE_KEY);
-    setMonita(null);
-    setError("");
-    setStage("idle");
-  }
-
   const busy = stage === "drawing" || stage === "opening";
   const revealed = stage === "revealed" && monita;
-  const initial = monita?.firstname.trim().charAt(0).toUpperCase() || "M";
+  const initial = (monita?.firstname.trim() || monita?.lastname.trim() || "M")
+    .charAt(0)
+    .toUpperCase();
 
   const statusLabel =
     stage === "loading"
@@ -477,22 +507,6 @@ export default function MonitaPage() {
                       🔒 Таны сугалсан хүн зөвхөн танд харагдана.
                     </Typography>
                   </Box>
-                  {DEMO_MODE && ALLOW_REDRAW && (
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      onClick={resetDemo}
-                      sx={{
-                        textTransform: "none",
-                        color: "#e4bf78",
-                        borderColor: "#e4bf7855",
-                        borderRadius: "9px",
-                        "&:hover": { borderColor: gold, bgcolor: "#f7ca7510" },
-                      }}
-                    >
-                      Загварыг дахин турших
-                    </Button>
-                  )}
                 </Stack>
               </motion.div>
             ) : (
@@ -715,19 +729,6 @@ export default function MonitaPage() {
           </AnimatePresence>
         </Box>
       </Paper>
-      {DEMO_MODE && ALLOW_REDRAW && (
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{
-            mt: 2,
-            display: "block",
-            textAlign: "center",
-          }}
-        >
-          Туршилтын горим · Жишээ өгөгдөл ашиглаж байна.
-        </Typography>
-      )}
     </Box>
   );
 }
