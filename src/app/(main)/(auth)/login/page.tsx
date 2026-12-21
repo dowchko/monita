@@ -62,7 +62,7 @@ export default function LoginPage() {
     const formData = new FormData(event.currentTarget);
     const result = await signIn("credentials", {
       redirect: false,
-      mobile: formData.get("username"),
+      username: formData.get("username"),
       password: formData.get("password"),
     });
 

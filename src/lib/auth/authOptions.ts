@@ -75,6 +75,10 @@ export const authOptions: NextAuthOptions = {
       },
 
       async authorize(credentials) {
+        console.log("Authorize called");
+        console.log("Username exists:", Boolean(credentials?.username));
+        console.log("Password exists:", Boolean(credentials?.password));
+        console.log("API URL:", process.env.NEXTAUTH_URL);
         if (!credentials?.username || !credentials.password) {
           return null;
         }

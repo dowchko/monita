@@ -6,7 +6,7 @@ import jwt from "jsonwebtoken";
 export async function POST(req: NextRequest) {
   try {
     const { mobile, password } = await req.json();
-
+    console.log("123", mobile);
     // 1. Оролтын мэдээлэл шалгах
     if (
       typeof mobile !== "string" ||
