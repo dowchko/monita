@@ -1,0 +1,85 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  USER
+}
+
+model Users {
+  id            Int    @unique
+  firsname      String @map("firstname")
+  lastname      String @map("lastname")
+  deparmentName String @map("deparment_name")
+  passwordHash  String? @map("password_hash")
+  jobName       String @map("jop_name")
+  gender        String @map("gender")
+  phoneNumber   String @map("phone_number")
+  role          Role   @default(USER)
+  isActive      String @map("is_active")
+  isSelected    String @map("is_selected")
+  smsStatus     String @map("smsStatus")
+
+  // retlations
+
+  sentMonita     monita? @relation("MonitaSender")
+  receivedMonita monita? @relation("MonitaReceiver")
+
+  @@map("user")
+}
+
+model MonitaDuration {
+  id        Int      @id @default(autoincrement())
+  startDate DateTime @map("start_date")
+  endDate   DateTime @map("end_date")
+
+  @@map("monita_duration")
+}
+
+model monita {
+  id         Int      @id @default(autoincrement())
+  senderId   Int      @unique @map("sender_id")
+  receivedId Int      @unique @map("received_id")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  sender   Users @relation("MonitaSender", fields: [senderId], references: [id])
+  received Users @relation("MonitaReceiver", fields: [receivedId], references: [id])
+
+  @@map("monita")
+}
+
+model gift {
+  id          Int       @id @default(autoincrement())
+  sender      Int       @map("sender")
+  received    Int       @map("received")
+  allowGift   Boolean   @map("allow_gift")
+  description String    @map("description")
+  days        Int       @map("days")
+  imageURL    String    @map("image_url")
+  openedAt    DateTime? @map("opened_at")
+  receivedAt  DateTime? @map("received_at")
+  createdAt   DateTime  @map("created_at")
+
+  @@map("gift")
+}
+
+model Alert {
+  id          Int    @id @default(autoincrement())
+  name        String @map("name")
+  description String @map("description")
+
+  @@map("alert")
+}
