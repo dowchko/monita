@@ -82,7 +82,7 @@ export async function POST(req: NextRequest) {
     // Зураг хадгалах service
     const saved = await SaveGiftImage(image);
     savedFilePath = saved.filePath;
-
+    const { filePath, imageURL } = await SaveGiftImage(image);
     // Database insert
     const gift = await prisma.gift.create({
       data: {
@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
         allowGift: true,
         description: description.trim(),
         days,
-        imageURL: saved.imageURL,
+        imageURL,
         openedAt: null,
         receivedAt: null,
         createdAt: new Date(),
