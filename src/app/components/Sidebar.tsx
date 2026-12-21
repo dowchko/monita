@@ -6,18 +6,24 @@ import List from "@mui/material/List";
 import ListItemButton from "@mui/material/ListItemButton";
 import ListItemText from "@mui/material/ListItemText";
 import Typography from "@mui/material/Typography";
+import { useSession } from "next-auth/react";
 
 const nav = [
-  { label: "Dashboard", href: "/dashboard" },
+  { label: "Dashboard", href: "/dashboard", adminOnly: true },
   { label: "Gifts sent", href: "/sent" },
   { label: "Gifts received", href: "/received" },
-  { label: "Users", href: "/users" },
-  { label: "Alerts", href: "/alerts" },
+  { label: "Users", href: "/users", adminOnly: true },
+  { label: "Alerts", href: "/alerts", adminOnly: true },
   { label: "Monita", href: "/monita" },
 ];
 
 export default function Sidebar() {
+  const { data: session } = useSession();
   const pathname = usePathname();
+
+  const isAdmin = session?.user?.role === "ADMIN";
+
+  const filteredNav = nav.filter((item) => !item.adminOnly || isAdmin);
 
   return (
     <Box
@@ -34,7 +40,7 @@ export default function Sidebar() {
         Gift Monitor
       </Typography>
       <List disablePadding>
-        {nav.map(({ label, href }) => {
+        {filteredNav.map(({ label, href }) => {
           const active =
             href === "/" ? pathname === "/" : pathname.startsWith(href);
           return (

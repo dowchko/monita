@@ -16,14 +16,13 @@ import {
   Typography,
 } from "@mui/material";
 
-const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
-const DEMO_ALLOW_GIFT = process.env.NEXT_PUBLIC_ALLOW_GIFT !== "false";
-const API_URL = "/api/gifts/received";
-const DEMO_KEY = "gift-monitor-received-demo-v1";
+const DAYS_API_URL = "/api/days";
+const API_URL = "/api/gift/received";
 
 type ReceivedGift = {
   id: string | number;
   day: number;
+  allowGift: boolean;
   imageUrl: string | null;
   description: string | null;
   sentAt: string | null;
@@ -31,13 +30,14 @@ type ReceivedGift = {
   receivedAt: string | null;
 };
 
-type ReceivedSchedule = {
+type DaysData = {
   days: number;
   startDate: string | null;
   currentDay: number;
-  allowGift: boolean;
-  gifts: ReceivedGift[];
 };
+type ReceivedData = { gifts: ReceivedGift[] };
+type ApiResponse<T> = { success: boolean; data: T; message?: string };
+type ReceivedSchedule = DaysData & ReceivedData;
 
 const wait = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -49,7 +49,8 @@ async function readJson<T>(response: Response): Promise<T> {
     throw new Error(`API JSON мэдээлэл буцаасангүй (${response.status}).`);
   }
   const data = await response.json();
-  if (!response.ok) throw new Error(data.message || "Хүсэлт амжилтгүй боллоо.");
+  if (!response.ok || data.success === false)
+    throw new Error(data.message || "Хүсэлт амжилтгүй боллоо.");
   return data as T;
 }
 
@@ -65,92 +66,20 @@ function dateForDay(startDate: string | null, day: number) {
   }).format(date);
 }
 
-function getDemo(): ReceivedSchedule {
-  const saved = localStorage.getItem(DEMO_KEY);
-  if (saved)
-    return {
-      ...(JSON.parse(saved) as ReceivedSchedule),
-      allowGift: DEMO_ALLOW_GIFT,
-    };
-  const start = new Date();
-  start.setUTCDate(start.getUTCDate() - 2);
-  const now = new Date().toISOString();
-  return {
-    days: 7,
-    currentDay: 3,
-    startDate: start.toISOString().slice(0, 10),
-    allowGift: DEMO_ALLOW_GIFT,
-    gifts: [
-      {
-        id: "demo-1",
-        day: 1,
-        imageUrl: null,
-        description: "Өдрийг сайхан өнгөрүүлээрэй! ☀️",
-        sentAt: now,
-        openedAt: now,
-        receivedAt: now,
-      },
-      {
-        id: "demo-2",
-        day: 2,
-        imageUrl: null,
-        description: null,
-        sentAt: now,
-        openedAt: null,
-        receivedAt: null,
-      },
-      {
-        id: "demo-3",
-        day: 3,
-        imageUrl: null,
-        description: null,
-        sentAt: now,
-        openedAt: null,
-        receivedAt: null,
-      },
-    ],
-  };
-}
-
 async function giftAction(
   id: ReceivedGift["id"],
   action: "open" | "receive",
 ): Promise<ReceivedGift> {
-  if (DEMO_MODE) {
-    const data = getDemo();
-    if (!data.allowGift)
-      throw new Error("Бэлэг хүлээн авах боломж түр хаалттай байна.");
-    const gift = data.gifts.find((item) => item.id === id);
-    if (!gift) throw new Error("Бэлэг олдсонгүй.");
-    const now = new Date().toISOString();
-    if (action === "receive" && !gift.openedAt)
-      throw new Error("Эхлээд бэлгээ нээнэ үү.");
-    const updated: ReceivedGift =
-      action === "open"
-        ? {
-            ...gift,
-            openedAt: gift.openedAt || now,
-            description:
-              gift.description || "Таны өдрийг илүү гоё болгох бэлэг! 🎁✨",
-          }
-        : { ...gift, receivedAt: gift.receivedAt || now };
-    localStorage.setItem(
-      DEMO_KEY,
-      JSON.stringify({
-        ...data,
-        gifts: data.gifts.map((item) => (item.id === id ? updated : item)),
-      }),
-    );
-    return updated;
-  }
-  // Authenticated server checks recipient, day, allowGift and current state.
-  const result = await readJson<{ gift: ReceivedGift }>(
-    await fetch(`${API_URL}/${encodeURIComponent(String(id))}/${action}`, {
+  const result = await readJson<ApiResponse<ReceivedGift>>(
+    await fetch(API_URL, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ giftId: id, action }),
       credentials: "same-origin",
+      cache: "no-store",
     }),
   );
-  return result.gift;
+  return result.data;
 }
 
 export default function GiftsReceivedPage() {
@@ -176,21 +105,29 @@ export default function GiftsReceivedPage() {
       setLoading(true);
       setLoadError("");
       try {
-        const data = DEMO_MODE
-          ? getDemo()
-          : await readJson<ReceivedSchedule>(
-              await fetch(API_URL, {
-                cache: "no-store",
-                credentials: "same-origin",
-                signal: controller.signal,
-              }),
-            );
+        const options = {
+          cache: "no-store" as const,
+          credentials: "same-origin" as const,
+          signal: controller.signal,
+        };
+        const [daysResponse, giftResponse] = await Promise.all([
+          fetch(DAYS_API_URL, options),
+          fetch(API_URL, options),
+        ]);
+        const [daysResult, giftResult] = await Promise.all([
+          readJson<DaysData | ApiResponse<DaysData>>(daysResponse),
+          readJson<ApiResponse<ReceivedData>>(giftResponse),
+        ]);
+        const dayData = "data" in daysResult ? daysResult.data : daysResult;
+        const data: ReceivedSchedule = { ...dayData, ...giftResult.data };
         if (
           !Number.isInteger(data.days) ||
           data.days < 1 ||
           !Number.isInteger(data.currentDay) ||
-          typeof data.allowGift !== "boolean" ||
-          !Array.isArray(data.gifts)
+          data.currentDay < 0 ||
+          data.currentDay > data.days + 1 ||
+          !Array.isArray(data.gifts) ||
+          data.gifts.some((gift) => typeof gift.allowGift !== "boolean")
         ) {
           throw new Error("Бэлэгний мэдээллийн бүтэц буруу байна.");
         }
@@ -230,13 +167,13 @@ export default function GiftsReceivedPage() {
 
   const current = dayItems.find((day) => day.day === selectedDay);
   const gift = current?.gift;
-  const allowGift = schedule?.allowGift === true;
+  const allowGift = gift?.allowGift === true;
   const busy = opening || receiving;
   const receivedCount = dayItems.filter((item) =>
     Boolean(item.gift?.receivedAt),
   ).length;
   const newCount = dayItems.filter((item) =>
-    Boolean(item.gift && !item.gift.openedAt && !item.future),
+    Boolean(item.gift?.allowGift && !item.gift.openedAt && !item.future),
   ).length;
 
   function replaceGift(updated: ReceivedGift) {
@@ -358,9 +295,20 @@ export default function GiftsReceivedPage() {
             Monita-гаасаа ирсэн бэлгүүдээ нээж, хүлээн аваарай.
           </Typography>
         </Box>
-        {DEMO_MODE && (
-          <Chip label="Туршилтын горим" variant="outlined" size="small" />
-        )}
+        <Button
+          variant="outlined"
+          size="small"
+          disabled={loading || busy}
+          onClick={() => {
+            setError("");
+            setNotice("");
+            setFreshRevealId(null);
+            setReload((v) => v + 1);
+          }}
+          sx={{ textTransform: "none" }}
+        >
+          Шинэчлэх
+        </Button>
       </Box>
 
       {loading ? (
@@ -443,9 +391,15 @@ export default function GiftsReceivedPage() {
               />
             </Paper>
 
-            {!allowGift && (
+            {dayItems.some(
+              (item) =>
+                item.gift &&
+                !item.gift.allowGift &&
+                !item.gift.receivedAt &&
+                !item.future,
+            ) && (
               <Alert severity="info">
-                Одоогоор шинэ бэлэг нээж, хүлээн авах боломж түр хаалттай байна.
+                Зарим бэлгийн хүлээн авах зөвшөөрөл хараахан идэвхжээгүй байна.
               </Alert>
             )}
 
@@ -469,7 +423,7 @@ export default function GiftsReceivedPage() {
                     : item.future
                       ? "Хүлээгдэж буй"
                       : item.gift
-                        ? allowGift
+                        ? item.gift.allowGift
                           ? "Шинэ бэлэг"
                           : "Түгжээтэй"
                         : "Бэлэг ирээгүй";
@@ -536,7 +490,7 @@ export default function GiftsReceivedPage() {
                           ? "success"
                           : item.gift?.openedAt
                             ? "warning"
-                            : item.gift && allowGift && !item.future
+                            : item.gift?.allowGift && !item.future
                               ? "primary"
                               : "default"
                       }
@@ -782,9 +736,7 @@ export default function GiftsReceivedPage() {
                                   variant="body2"
                                   color="text.secondary"
                                 >
-                                  {DEMO_MODE
-                                    ? "Туршилтын бэлэг"
-                                    : "Зураг оруулаагүй"}
+                                  Зураг оруулаагүй
                                 </Typography>
                               </Box>
                             </Box>

@@ -3,6 +3,7 @@ import prisma from "@/lib/prisma";
 import GiftDay from "@/lib/serive/giftDay";
 import SaveGiftImage from "@/lib/serive/saveGiftImage";
 import { unlink } from "node:fs/promises";
+import { getToken } from "next-auth/jwt";
 
 export async function POST(req: NextRequest) {
   let savedFilePath: string | null = null;
@@ -135,6 +136,79 @@ export async function POST(req: NextRequest) {
       {
         success: false,
         message: "Бэлэг илгээхэд алдаа гарлаа.",
+      },
+      { status: 500 },
+    );
+  }
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    const token = await getToken({
+      req,
+      secret: process.env.NEXTAUTH_SECRET,
+    });
+
+    const senderId = Number(token?.id);
+
+    if (!token || token.error || !Number.isInteger(senderId) || senderId <= 0) {
+      return NextResponse.json(
+        { success: false, message: "Нэвтэрнэ үү." },
+        { status: 401 },
+      );
+    }
+
+    const monita = await prisma.monita.findUnique({
+      where: { senderId },
+      include: {
+        received: {
+          select: {
+            id: true,
+            firsname: true,
+            lastname: true,
+          },
+        },
+      },
+    });
+
+    const gifts = await prisma.gift.findMany({
+      where: {
+        sender: senderId,
+      },
+      orderBy: {
+        days: "asc",
+      },
+    });
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        senderId,
+
+        monita: monita
+          ? {
+              id: monita.received.id,
+              firstname: monita.received.firsname,
+              lastname: monita.received.lastname,
+            }
+          : null,
+
+        gifts: gifts.map((gift) => ({
+          id: gift.id,
+          day: gift.days,
+          description: gift.description,
+          imageUrl: gift.imageURL,
+          sentAt: gift.createdAt,
+        })),
+      },
+    });
+  } catch (error) {
+    console.error("Gift list error:", error);
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Бэлгийн жагсаалт авахад алдаа гарлаа.",
       },
       { status: 500 },
     );

@@ -16,8 +16,8 @@ import {
   Typography,
 } from "@mui/material";
 
-const DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
-const API_URL = "/api/gifts/sent";
+const DAYS_API_URL = "/api/days";
+const API_URL = "/api/gift/sender";
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 const MAX_DESCRIPTION_LENGTH = 1000;
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -25,18 +25,25 @@ const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 type SentGift = {
   id: number | string;
   day: number;
-  imageUrl: string;
+  imageUrl: string | null;
   description: string;
   sentAt: string;
 };
 
-type GiftSchedule = {
+type DaysData = {
   days: number;
   startDate: string | null; // YYYY-MM-DD (event's local calendar date)
-  currentDay: number; // 0 before start; server calculates using event timezone
-  gifts: SentGift[];
-  monita?: { firstname: string; lastname: string } | null;
+  currentDay: number; // 0 before start; days+1 after end
 };
+
+type SentData = {
+  senderId: number;
+  gifts: SentGift[];
+  monita: { id: number; firstname: string; lastname: string } | null;
+};
+
+type GiftSchedule = DaysData & SentData;
+type ApiResponse<T> = { success: boolean; data: T; message?: string };
 
 type Draft = { image: File | null; description: string };
 const EMPTY_DRAFT: Draft = { image: null, description: "" };
@@ -47,7 +54,8 @@ async function readJson<T>(response: Response): Promise<T> {
     throw new Error(`API JSON мэдээлэл буцаасангүй (${response.status}).`);
   }
   const data = await response.json();
-  if (!response.ok) throw new Error(data.message || "Хүсэлт амжилтгүй боллоо.");
+  if (!response.ok || data.success === false)
+    throw new Error(data.message || "Хүсэлт амжилтгүй боллоо.");
   return data as T;
 }
 
@@ -61,27 +69,6 @@ function dateForDay(startDate: string | null, day: number) {
     day: "numeric",
     timeZone: "UTC",
   }).format(date);
-}
-
-function createDemoSchedule(): GiftSchedule {
-  const start = new Date();
-  start.setUTCDate(start.getUTCDate() - 2);
-  return {
-    days: 7,
-    currentDay: 3,
-    startDate: start.toISOString().slice(0, 10),
-    gifts: [],
-    monita: { firstname: "Дашдорж", lastname: "Бат" },
-  };
-}
-
-function readImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(new Error("Зураг унших боломжгүй байна."));
-    reader.readAsDataURL(file);
-  });
 }
 
 export default function GiftsSentPage() {
@@ -105,19 +92,28 @@ export default function GiftsSentPage() {
       setLoading(true);
       setLoadError("");
       try {
-        const result = DEMO_MODE
-          ? createDemoSchedule()
-          : await readJson<GiftSchedule>(
-              await fetch(API_URL, {
-                cache: "no-store",
-                credentials: "same-origin",
-                signal: controller.signal,
-              }),
-            );
+        const options = {
+          cache: "no-store" as const,
+          credentials: "same-origin" as const,
+          signal: controller.signal,
+        };
+        const [daysResponse, giftsResponse] = await Promise.all([
+          fetch(DAYS_API_URL, options),
+          fetch(API_URL, options),
+        ]);
+        const [daysResult, giftsResult] = await Promise.all([
+          readJson<DaysData | ApiResponse<DaysData>>(daysResponse),
+          readJson<ApiResponse<SentData>>(giftsResponse),
+        ]);
+        const dayData = "data" in daysResult ? daysResult.data : daysResult;
+        const result: GiftSchedule = { ...dayData, ...giftsResult.data };
         if (
           !Number.isInteger(result.days) ||
           result.days < 1 ||
           !Number.isInteger(result.currentDay) ||
+          result.currentDay < 0 ||
+          result.currentDay > result.days + 1 ||
+          !Number.isInteger(result.senderId) ||
           !Array.isArray(result.gifts)
         ) {
           throw new Error("Өдрийн мэдээллийн бүтэц буруу байна.");
@@ -153,7 +149,7 @@ export default function GiftsSentPage() {
         day,
         date: dateForDay(schedule.startDate, day),
         gift: schedule.gifts.find((item) => item.day === day),
-        locked: day > schedule.currentDay,
+        locked: day !== schedule.currentDay,
       };
     });
   }, [schedule]);
@@ -209,6 +205,7 @@ export default function GiftsSentPage() {
       sendLock.current ||
       !schedule ||
       !current ||
+      !schedule.monita ||
       current.locked ||
       current.gift
     )
@@ -229,49 +226,29 @@ export default function GiftsSentPage() {
     setError("");
     setNotice("");
     try {
-      let gift: SentGift;
-      if (DEMO_MODE) {
-        gift = {
-          id: `demo-${day}`,
-          day,
-          description,
-          imageUrl: await readImage(file),
-          sentAt: new Date().toISOString(),
-        };
-      } else {
-        const form = new FormData();
-        form.append("day", String(day));
-        form.append("description", description);
-        form.append("image", file);
-        const result = await readJson<{ gift: SentGift }>(
-          await fetch(API_URL, {
-            method: "POST",
-            body: form,
-            credentials: "same-origin",
-          }),
-        );
-        gift = result.gift;
-      }
-      if (!gift || gift.day !== day)
-        throw new Error("Илгээсэн бэлгийн хариу буруу байна.");
-      setSchedule((prev) =>
-        prev
-          ? {
-              ...prev,
-              gifts: [...prev.gifts.filter((item) => item.day !== day), gift],
-            }
-          : prev,
+      const form = new FormData();
+      form.append("senderId", String(schedule.senderId));
+      form.append("receivedId", String(schedule.monita.id));
+      form.append("day", String(day));
+      form.append("description", description);
+      form.append("image", file);
+
+      await readJson(
+        await fetch(API_URL, {
+          method: "POST",
+          body: form,
+          credentials: "same-origin",
+        }),
       );
+      // Reload from the database instead of creating a local demo gift.
+      setSchedule(null);
+      setReload((v) => v + 1);
       setDrafts((prev) => {
         const next = { ...prev };
         delete next[day];
         return next;
       });
-      setNotice(
-        DEMO_MODE
-          ? "Туршилтын бэлгийг хадгаллаа."
-          : "Бэлгээ амжилттай илгээлээ.",
-      );
+      setNotice("Бэлгээ амжилттай илгээлээ.");
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Бэлэг илгээхэд алдаа гарлаа.",
@@ -317,9 +294,6 @@ export default function GiftsSentPage() {
             Monita-даа өгсөн бэлгээ өдөр бүр бүртгээрэй.
           </Typography>
         </Box>
-        {DEMO_MODE && (
-          <Chip label="Туршилтын горим" size="small" variant="outlined" />
-        )}
       </Box>
 
       {loading ? (
@@ -428,7 +402,7 @@ export default function GiftsSentPage() {
                 gap: { xs: 1.25, md: 1.5 },
               }}
             >
-              {dayItems.map(({ day, date, gift, locked }) => {
+              {dayItems.map(({ day, date, gift }) => {
                 const selected = day === selectedDay;
                 return (
                   <ButtonBase
@@ -490,7 +464,7 @@ export default function GiftsSentPage() {
                       label={
                         gift
                           ? "Илгээсэн"
-                          : locked
+                          : day > schedule.currentDay
                             ? "Хүлээгдэж буй"
                             : day === schedule.currentDay
                               ? "Өнөөдөр"
@@ -499,7 +473,7 @@ export default function GiftsSentPage() {
                       color={
                         gift
                           ? "success"
-                          : locked
+                          : day > schedule.currentDay
                             ? "default"
                             : day === schedule.currentDay
                               ? "primary"
@@ -569,18 +543,24 @@ export default function GiftsSentPage() {
                       gap: 3,
                     }}
                   >
-                    <Box
-                      component="img"
-                      src={current.gift.imageUrl}
-                      alt={`${current.day}-р өдрийн өгсөн бэлэг`}
-                      sx={{
-                        width: "100%",
-                        height: { xs: 240, md: 330 },
-                        objectFit: "contain",
-                        bgcolor: "action.hover",
-                        borderRadius: 2,
-                      }}
-                    />
+                    {current.gift.imageUrl ? (
+                      <Box
+                        component="img"
+                        src={current.gift.imageUrl}
+                        alt={`${current.day}-р өдрийн өгсөн бэлэг`}
+                        sx={{
+                          width: "100%",
+                          height: { xs: 240, md: 330 },
+                          objectFit: "contain",
+                          bgcolor: "action.hover",
+                          borderRadius: 2,
+                        }}
+                      />
+                    ) : (
+                      <Alert severity="info">
+                        Бэлгийн зураг байхгүй байна.
+                      </Alert>
+                    )}
                     <Box sx={{ minWidth: 0 }}>
                       <Typography sx={{ fontWeight: 700, mb: 1 }}>
                         Тайлбар
@@ -606,7 +586,13 @@ export default function GiftsSentPage() {
                   </Box>
                 ) : current.locked ? (
                   <Alert severity="info">
-                    Энэ өдрийн бэлэг илгээх хугацаа хараахан болоогүй байна.
+                    {current.day > schedule.currentDay
+                      ? "Энэ өдрийн бэлэг илгээх хугацаа хараахан болоогүй байна."
+                      : "Энэ өдрийн бэлэг илгээх хугацаа дууссан байна."}
+                  </Alert>
+                ) : !schedule.monita ? (
+                  <Alert severity="warning">
+                    Эхлээд Monita-гаа сугална уу.
                   </Alert>
                 ) : (
                   <Box
@@ -797,12 +783,6 @@ export default function GiftsSentPage() {
                   </Box>
                 )}
               </Paper>
-            )}
-            {DEMO_MODE && (
-              <Typography color="text.secondary" variant="caption">
-                Туршилтын өгөгдөл зөвхөн энэ хуудсыг нээлттэй байх хугацаанд
-                хадгалагдана.
-              </Typography>
             )}
           </>
         )
