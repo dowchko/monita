@@ -25,5 +25,5 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/api/monita/start", "/api/users/:path*"],
+  matcher: ["/api/monita/start", "/api/users/:path*", "/api/dashboard/:path*"],
 };

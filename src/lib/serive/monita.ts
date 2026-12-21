@@ -69,7 +69,7 @@ export async function startSms() {
 
         // SMS илгээх
         const response = await fetch(
-          `http://192.88.80.195/cgi-bin/sendsms?${params}`,
+          `http://sms-special.gmobile.mn/cgi-bin/sendsms?${params}`,
           {
             method: "GET",
             signal: AbortSignal.timeout(10000),

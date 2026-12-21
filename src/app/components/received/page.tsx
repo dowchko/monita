@@ -70,16 +70,33 @@ async function giftAction(
   id: ReceivedGift["id"],
   action: "open" | "receive",
 ): Promise<ReceivedGift> {
-  const result = await readJson<ApiResponse<ReceivedGift>>(
-    await fetch(API_URL, {
+  console.log("Gift action called:", { id, action });
+
+  try {
+    const response = await fetch(API_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ giftId: id, action }),
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        giftId: id,
+        action,
+      }),
       credentials: "same-origin",
       cache: "no-store",
-    }),
-  );
-  return result.data;
+    });
+
+    console.log("Response status:", response.status);
+
+    const result = await readJson<ApiResponse<ReceivedGift>>(response);
+
+    console.log("Gift result:", result.data);
+
+    return result.data;
+  } catch (error) {
+    console.error("Gift action error:", error);
+    throw error;
+  }
 }
 
 export default function GiftsReceivedPage() {

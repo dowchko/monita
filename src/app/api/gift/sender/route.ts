@@ -88,7 +88,7 @@ export async function POST(req: NextRequest) {
       data: {
         sender,
         received,
-        allowGift: false,
+        allowGift: true,
         description: description.trim(),
         days,
         imageURL: saved.imageURL,
